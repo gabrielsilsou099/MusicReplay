@@ -398,108 +398,79 @@ fun Metric(value: String, label: String) {
 }
 
 @Composable
-fun LibraryScreen(
-    tracks: List<Pair<Uri, String>>,
-    onTracksChange: (List<Pair<Uri, String>>) -> Unit,
-    controller: MediaController?
-) {
+fun LibraryScreen(tracks: List<Pair<Uri, String>>, onTracksChange: (List<Pair<Uri, String>>) -> Unit, controller: MediaController?) {
     val context = LocalContext.current
+    val prefs = remember { context.getSharedPreferences("music_replay", Context.MODE_PRIVATE) }
+    var folderMap by remember { mutableStateOf(runCatching {
+        val json = JSONObject(prefs.getString("track_folders", "{}") ?: "{}")
+        buildMap { val keys = json.keys(); while (keys.hasNext()) { val key = keys.next(); put(key, json.optString(key)) } }
+    }.getOrDefault(emptyMap())) }
+    var folders by remember { mutableStateOf(prefs.getStringSet("music_folders", emptySet())?.toSet() ?: emptySet()) }
+    var selectedFolder by remember { mutableStateOf("Todas") }
+    var newFolder by remember { mutableStateOf("") }
+    var showNewFolder by remember { mutableStateOf(false) }
+    var moving by remember { mutableStateOf<Pair<Uri, String>?>(null) }
     var isPlaying by remember(controller) { mutableStateOf(controller?.isPlaying ?: false) }
     var currentUri by remember(controller) { mutableStateOf(controller?.currentMediaItem?.localConfiguration?.uri) }
+    fun persistFolders() {
+        val json = JSONObject(); folderMap.forEach { (key, value) -> json.put(key, value) }
+        prefs.edit().putString("track_folders", json.toString()).putStringSet("music_folders", folders).apply()
+    }
     DisposableEffect(controller) {
         val listener = object : Player.Listener {
             override fun onIsPlayingChanged(playing: Boolean) { isPlaying = playing }
-            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
-                currentUri = mediaItem?.localConfiguration?.uri
-                isPlaying = controller?.isPlaying == true
-            }
-            override fun onPlaybackStateChanged(playbackState: Int) {
-                isPlaying = controller?.isPlaying == true
-                currentUri = controller?.currentMediaItem?.localConfiguration?.uri
-            }
+            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) { currentUri = mediaItem?.localConfiguration?.uri; isPlaying = controller?.isPlaying == true }
+            override fun onPlaybackStateChanged(playbackState: Int) { isPlaying = controller?.isPlaying == true; currentUri = controller?.currentMediaItem?.localConfiguration?.uri }
         }
-        controller?.addListener(listener)
-        onDispose { controller?.removeListener(listener) }
+        controller?.addListener(listener); onDispose { controller?.removeListener(listener) }
     }
-    val picker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenMultipleDocuments()
-    ) { uris ->
-        uris.forEach { uri ->
-            runCatching {
-                context.contentResolver.takePersistableUriPermission(
-                    uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
-                )
-            }
-        }
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        uris.forEach { uri -> runCatching { context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION) } }
         onTracksChange((tracks + uris.map { uri ->
-            val name = runCatching {
-                context.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)
-                    ?.use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
-            }.getOrNull() ?: "Arquivo de áudio"
+            val name = runCatching { context.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)?.use { if (it.moveToFirst()) it.getString(0) else null } }.getOrNull() ?: "Arquivo de áudio"
             uri to name
         }).distinctBy { it.first })
     }
-    Column {
-        ScreenHeader("Coleção", "Biblioteca", "Seus arquivos de áudio locais.")
+    val visible = tracks.filter { selectedFolder == "Todas" || (folderMap[it.first.toString()] ?: "Sem pasta") == selectedFolder }
+    Column(Modifier.fillMaxSize()) {
+        ScreenHeader("Sua coleção", "Biblioteca", "Organize e encontre suas músicas facilmente.")
         Panel {
-            Text("Arquivos do celular", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 18.sp)
-            Spacer(Modifier.height(8.dp))
-            Text("Selecione músicas armazenadas no aparelho para ouvi-las aqui.", color = Muted)
-            Spacer(Modifier.height(12.dp))
-            Button(onClick = { picker.launch(arrayOf("audio/*")) },
-                colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Color.Black)) {
-                Icon(Icons.Default.FolderOpen, contentDescription = null)
-                Spacer(Modifier.width(8.dp))
-                Text("Adicionar músicas")
+            Text("Sua coleção", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            Text("${tracks.size} música(s) • ${folders.size} pasta(s)", color = Muted, fontSize = 12.sp)
+            Spacer(Modifier.height(10.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                Button(onClick = { picker.launch(arrayOf("audio/*")) }, colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Color.Black)) { Icon(Icons.Default.LibraryAdd, contentDescription = null); Text("Adicionar") }
+                OutlinedButton(onClick = { newFolder = ""; showNewFolder = true }) { Icon(Icons.Default.CreateNewFolder, contentDescription = null); Text("Nova pasta") }
             }
         }
-        if (tracks.isEmpty()) {
-            Panel { Text("Nenhum arquivo selecionado ainda.", color = Muted) }
-        } else {
-            LazyColumn {
-                items(tracks.size) { index ->
-                    val track = tracks[index]
-                    val isCurrent = currentUri == track.first
-                    Panel {
-                        Text(track.second, color = Color.White, fontWeight = FontWeight.SemiBold)
-                        Spacer(Modifier.height(6.dp))
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(
-                                enabled = controller != null,
-                                onClick = {
-                                    val player = controller ?: return@Button
-                                    if (isCurrent) {
-                                        if (player.isPlaying) player.pause() else player.play()
-                                    } else {
-                                        val item = MediaItem.Builder()
-                                            .setUri(track.first)
-                                            .setMediaMetadata(MediaMetadata.Builder().setTitle(track.second).build())
-                                            .build()
-                                        player.setMediaItem(item)
-                                        player.prepare()
-                                        player.play()
-                                        currentUri = track.first
-                                    }
-                                }
-                            ) {
-                                Text(when {
-                                    isCurrent && isPlaying -> "Pausar"
-                                    isCurrent -> "Retomar"
-                                    else -> "Reproduzir"
-                                })
+        Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            (listOf("Todas", "Sem pasta") + folders.sorted()).forEach { folder -> FilterChip(selected = selectedFolder == folder, onClick = { selectedFolder = folder }, label = { Text(folder) }) }
+        }
+        if (visible.isEmpty()) Panel { Text(if (tracks.isEmpty()) "Adicione músicas para começar." else "Esta pasta está vazia.", color = Muted) }
+        LazyColumn(Modifier.weight(1f)) {
+            items(visible.size) { index ->
+                val track = visible[index]; val current = currentUri == track.first
+                Panel {
+                    Text(track.second, color = Color.White, fontWeight = FontWeight.SemiBold)
+                    Text(folderMap[track.first.toString()] ?: "Sem pasta", color = Muted, fontSize = 11.sp)
+                    Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        Button(enabled = controller != null, onClick = {
+                            val player = controller ?: return@Button
+                            if (current) { if (player.isPlaying) player.pause() else player.play() } else {
+                                val item = MediaItem.Builder().setUri(track.first).setMediaMetadata(MediaMetadata.Builder().setTitle(track.second).build()).build()
+                                player.setMediaItem(item); player.prepare(); player.play(); currentUri = track.first; recordMusicPlay(context, track.second)
                             }
-                            TextButton(onClick = {
-                                if (isCurrent) controller?.stop()
-                                onTracksChange(tracks.filterNot { it.first == track.first })
-                            }) { Text("Remover") }
-                        }
+                        }) { Text(if (current && isPlaying) "Pausar" else if (current) "Retomar" else "Reproduzir") }
+                        TextButton(onClick = { moving = track }) { Text("Mover") }
+                        TextButton(onClick = { if (current) controller?.stop(); onTracksChange(tracks.filterNot { it.first == track.first }); folderMap = folderMap - track.first.toString(); persistFolders() }) { Text("Remover") }
                     }
                 }
             }
         }
     }
+    if (showNewFolder) AlertDialog(onDismissRequest = { showNewFolder = false }, title = { Text("Nova pasta") }, text = { OutlinedTextField(value = newFolder, onValueChange = { newFolder = it }, label = { Text("Nome") }, singleLine = true) }, confirmButton = { TextButton(onClick = { val name = newFolder.trim(); if (name.isNotBlank()) { folders = folders + name; persistFolders(); selectedFolder = name }; showNewFolder = false }) { Text("Criar") } }, dismissButton = { TextButton(onClick = { showNewFolder = false }) { Text("Cancelar") } })
+    moving?.let { track -> AlertDialog(onDismissRequest = { moving = null }, title = { Text("Mover música") }, text = { Column { (listOf("Sem pasta") + folders.sorted()).forEach { folder -> TextButton(onClick = { folderMap = if (folder == "Sem pasta") folderMap - track.first.toString() else folderMap + (track.first.toString() to folder); persistFolders(); moving = null }) { Text(folder) } } } }, confirmButton = { TextButton(onClick = { moving = null }) { Text("Fechar") } }) }
 }
-
 @Composable
 fun StatsScreen() {
     Column {
