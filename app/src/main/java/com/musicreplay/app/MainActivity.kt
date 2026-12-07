@@ -51,7 +51,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         val prefs = getSharedPreferences("music_replay", MODE_PRIVATE)
-        clientId.value = prefs.getString("spotify_client_id", "") ?: ""
+        clientId.value = prefs.getString("spotify_client_id", "c7e87c389f5544c0a51c1e44c3585f39") ?: "c7e87c389f5544c0a51c1e44c3585f39"
         spotifyName.value = prefs.getString("spotify_name", "") ?: ""
         if (spotifyName.value.isNotBlank()) spotifyStatus.value = "Conectado"
         handleSpotifyRedirect(intent)
