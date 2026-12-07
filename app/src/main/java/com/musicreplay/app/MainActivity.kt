@@ -248,12 +248,12 @@ fun MusicReplayApp(
     var showClientDialog by remember { mutableStateOf(false) }
     var editedClientId by remember { mutableStateOf(clientId) }
     var selected by remember { mutableStateOf(0) }
-    val titles = listOf("Início", "Explorar", "Biblioteca", "Estatísticas", "Retrospectiva")
+    val titles = listOf("Início", "Recomendadas", "Biblioteca", "Estatísticas", "Retrospectiva")
     Scaffold(
         containerColor = Background,
         bottomBar = {
             NavigationBar(containerColor = Surface, contentColor = Muted) {
-                val icons = listOf(Icons.Default.Home, Icons.Default.Search, Icons.Default.LibraryMusic,
+                val icons = listOf(Icons.Default.Home, Icons.Default.Recommend, Icons.Default.LibraryMusic,
                     Icons.Default.BarChart, Icons.Default.CalendarMonth)
                 titles.forEachIndexed { index, title ->
                     NavigationBarItem(
@@ -289,9 +289,7 @@ fun MusicReplayApp(
                         showClientDialog = true
                     }
                 )
-                1 -> JamendoScreen(controller = mediaController, onDownloaded = { downloaded ->
-                    localTracks = (localTracks + downloaded).distinctBy { it.first }
-                })
+                1 -> RecommendationsScreen(tracks = localTracks)
                 2 -> LibraryScreen(tracks = localTracks, onTracksChange = { localTracks = it }, controller = mediaController)
                 3 -> StatsScreen()
                 else -> RecapScreen()
