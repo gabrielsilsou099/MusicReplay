@@ -260,7 +260,7 @@ fun MusicReplayApp(
                         selected = selected == index,
                         onClick = { selected = index },
                         icon = { Icon(icons[index], contentDescription = title) },
-                        label = { Text(title, fontSize = 10.sp) },
+                        label = { Text(title, fontSize = 8.sp, maxLines = 1, softWrap = false, overflow = androidx.compose.ui.text.style.TextOverflow.Clip) },
                         colors = NavigationBarItemDefaults.colors(
                             selectedIconColor = Accent,
                             selectedTextColor = Accent,
