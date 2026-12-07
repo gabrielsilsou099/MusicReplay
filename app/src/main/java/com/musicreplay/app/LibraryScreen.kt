@@ -129,12 +129,23 @@ fun LibraryScreen(tracks: List<Pair<Uri, String>>, onTracksChange: (List<Pair<Ur
                             IconButton(onClick = { addToPlaylist = track }) { Icon(Icons.Default.PlaylistAdd, contentDescription = "Adicionar à playlist", tint = Muted) }
                             IconButton(onClick = { folderMap = folderMap + (track.first.toString() to DEFAULT_FOLDER); persist() }) { Icon(Icons.Default.Folder, contentDescription = "Mover para Músicas baixadas", tint = Muted) }
                             IconButton(onClick = {
-                                if (current) controller?.stop()
-                                onTracksChange(tracks.filterNot { it.first == track.first })
-                                folderMap = folderMap - track.first.toString()
-                                playlists = playlists.mapValues { (_, list) -> list - track.first.toString() }
+                                if (selected.startsWith("playlist:")) {
+                                    val playlistName = selected.removePrefix("playlist:")
+                                    playlists = playlists + (playlistName to (playlists[playlistName] ?: emptyList()).filterNot { it == track.first.toString() })
+                                } else {
+                                    if (current) controller?.stop()
+                                    onTracksChange(tracks.filterNot { it.first == track.first })
+                                    folderMap = folderMap - track.first.toString()
+                                    playlists = playlists.mapValues { (_, list) -> list - track.first.toString() }
+                                }
                                 persist()
-                            }) { Icon(Icons.Default.DeleteOutline, contentDescription = "Remover", tint = Muted) }
+                            }) {
+                                Icon(
+                                    Icons.Default.DeleteOutline,
+                                    contentDescription = if (selected.startsWith("playlist:")) "Remover da playlist" else "Excluir música da biblioteca",
+                                    tint = Muted
+                                )
+                            }
                         }
                     }
                 }
