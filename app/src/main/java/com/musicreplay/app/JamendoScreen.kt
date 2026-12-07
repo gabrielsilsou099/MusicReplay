@@ -50,6 +50,7 @@ private data class JamendoTrack(
 private fun searchJamendo(query: String, clientId: String): List<JamendoTrack> {
     val params = "client_id=${URLEncoder.encode(clientId, "UTF-8")}" +
         "&format=json&limit=30&audioformat=mp32&include=licenses" +
+        "&type=single+albumtrack&order=relevance" +
         "&search=${URLEncoder.encode(query, "UTF-8")}"
     val connection = (URL("https://api.jamendo.com/v3.0/tracks/?$params").openConnection() as HttpURLConnection).apply {
         connectTimeout = 15000
@@ -63,8 +64,9 @@ private fun searchJamendo(query: String, clientId: String): List<JamendoTrack> {
         if (code !in 200..299) throw IllegalStateException("Jamendo respondeu HTTP $code")
         val root = JSONObject(body)
         val headers = root.optJSONObject("headers")
-        if (headers?.optString("status") == "error") {
-            throw IllegalStateException(headers.optString("error_message", "Erro na API Jamendo"))
+        if (headers?.optString("status") != "success") {
+            val apiMessage = headers?.optString("error_message").orEmpty()
+            throw IllegalStateException(apiMessage.ifBlank { "A API do Jamendo não confirmou a pesquisa. Verifique o Client ID nas configurações." })
         }
         val array = root.optJSONArray("results") ?: return emptyList()
         return (0 until array.length()).mapNotNull { index ->
