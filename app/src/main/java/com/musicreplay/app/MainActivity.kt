@@ -164,6 +164,12 @@ class MainActivity : ComponentActivity() {
                 val accessToken = token.getString("access_token")
                 val refreshToken = token.optString("refresh_token", "")
                 val expiresAt = System.currentTimeMillis() + token.optLong("expires_in", 3600) * 1000
+                // Preserve the valid authorization even if Spotify blocks the profile endpoint.
+                prefs.edit()
+                    .putString("spotify_access_token", accessToken)
+                    .putString("spotify_refresh_token", refreshToken)
+                    .putLong("spotify_expires_at", expiresAt)
+                    .apply()
                 val profileConnection = (URL("https://api.spotify.com/v1/me").openConnection() as HttpURLConnection).apply {
                     setRequestProperty("Authorization", "Bearer $accessToken")
                     connectTimeout = 15000
@@ -172,13 +178,16 @@ class MainActivity : ComponentActivity() {
                 val profileCode = profileConnection.responseCode
                 val profileText = (if (profileCode in 200..299) profileConnection.inputStream else profileConnection.errorStream)
                     .bufferedReader().use { it.readText() }
-                if (profileCode !in 200..299) throw IllegalStateException("Não foi possível ler o perfil ($profileCode)")
+                if (profileCode !in 200..299) {
+                    val details = runCatching {
+                        JSONObject(profileText).optJSONObject("error")?.optString("message")
+                    }.getOrNull().orEmpty()
+                    val suffix = if (details.isNotBlank()) ": $details" else ""
+                    throw IllegalStateException("Spotify recusou o perfil (HTTP $profileCode)$suffix")
+                }
                 val profile = JSONObject(profileText)
                 val displayName = profile.optString("display_name").ifBlank { profile.optString("id", "Usuário Spotify") }
                 prefs.edit()
-                    .putString("spotify_access_token", accessToken)
-                    .putString("spotify_refresh_token", refreshToken)
-                    .putLong("spotify_expires_at", expiresAt)
                     .putString("spotify_name", displayName)
                     .remove("spotify_verifier")
                     .remove("spotify_state")
