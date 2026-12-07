@@ -473,37 +473,52 @@ fun LibraryScreen(tracks: List<Pair<Uri, String>>, onTracksChange: (List<Pair<Ur
 }
 @Composable
 fun StatsScreen() {
+    val context = LocalContext.current
+    val history = remember { loadMusicHistory(context) }
+    val counts = history.groupingBy { it.title }.eachCount().entries.sortedByDescending { it.value }
     Column {
-        ScreenHeader("Visão geral", "Estatísticas", "Os dados mais importantes, sem complicação.")
+        ScreenHeader("Visão geral", "Estatísticas", "Dados das músicas reproduzidas neste aparelho.")
         Panel {
-            Text("Este mês", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-            Spacer(Modifier.height(12.dp))
-            Metric("—", "tempo ouvindo")
+            Text("Seu histórico", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(10.dp))
+            Metric(history.size.toString(), "reproduções registradas")
             Spacer(Modifier.height(8.dp))
-            Metric("—", "música mais tocada")
+            Metric(counts.size.toString(), "músicas diferentes")
             Spacer(Modifier.height(8.dp))
-            Metric("—", "artista mais ouvido")
+            Metric(counts.firstOrNull()?.key ?: "—", "música mais reproduzida")
         }
         Panel {
-            Text("Rankings", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-            Text("Top músicas, artistas e álbuns serão calculados a partir do histórico importado.", color = Muted)
+            Text("Mais ouvidas", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            counts.take(5).forEachIndexed { index, item -> Text("${index + 1}. ${item.key} • ${item.value} vez(es)", color = Muted, modifier = Modifier.padding(vertical = 4.dp)) }
+            if (history.isEmpty()) Text("Reproduza músicas da biblioteca para começar a montar suas estatísticas.", color = Muted)
         }
     }
 }
 
 @Composable
 fun RecapScreen() {
+    val context = LocalContext.current
+    val history = remember { loadMusicHistory(context) }
+    val now = java.time.LocalDate.now()
+    val month = now.monthValue
+    val year = now.year
+    val monthly = history.filter { val date = java.time.Instant.ofEpochMilli(it.time).atZone(java.time.ZoneId.systemDefault()); date.monthValue == month && date.year == year }
+    val yearly = history.filter { java.time.Instant.ofEpochMilli(it.time).atZone(java.time.ZoneId.systemDefault()).year == year }
+    val favorite = monthly.groupingBy { it.title }.eachCount().maxByOrNull { it.value }
     Column {
-        ScreenHeader("Sua história musical", "Retrospectiva", "Um resumo do que marcou cada período.")
+        ScreenHeader("Sua história musical", "Retrospectiva", "Um resumo construído com suas reproduções.")
         Panel {
-            Text("Retrospectiva mensal", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-            Text("Veja como seu gosto musical mudou de um mês para o outro.", color = Muted)
+            Text("Este mês", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            Metric(monthly.size.toString(), "reproduções")
+            Spacer(Modifier.height(8.dp))
+            Text("Faixa destaque: ${favorite?.key ?: "Ainda sem dados"}", color = Muted)
         }
         Panel {
-            Text("Retrospectiva anual", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-            Text("Seu artista do ano, suas músicas favoritas e o total de tempo ouvindo.", color = Muted)
-            Spacer(Modifier.height(12.dp))
-            Text("Ainda sem dados", color = Accent, fontWeight = FontWeight.SemiBold)
+            Text("Retrospectiva de $year", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+            Metric(yearly.size.toString(), "reproduções no ano")
+            Text("Músicas diferentes: ${yearly.map { it.title }.distinct().size}", color = Muted)
+            Spacer(Modifier.height(8.dp))
+            Text(if (yearly.isEmpty()) "Sua retrospectiva começa quando você ouvir músicas pela biblioteca." else "Seu resumo anual será atualizado conforme você ouvir música.", color = Accent)
         }
     }
 }
