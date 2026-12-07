@@ -2,7 +2,6 @@
 package com.musicreplay.app
 
 import android.os.Bundle
-import android.media.MediaPlayer
 import android.net.Uri
 import android.content.Intent
 import android.content.Context
@@ -16,6 +15,13 @@ import java.net.URLEncoder
 import java.security.MessageDigest
 import java.security.SecureRandom
 import androidx.activity.ComponentActivity
+import android.content.ComponentName
+import androidx.media3.common.MediaItem
+import androidx.media3.common.MediaMetadata
+import androidx.media3.common.Player
+import androidx.media3.session.MediaController
+import androidx.media3.session.SessionToken
+import com.google.common.util.concurrent.ListenableFuture
 import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -67,6 +73,27 @@ private fun saveTracks(context: Context, tracks: List<Pair<Uri, String>>) {
 }
 
 class MainActivity : ComponentActivity() {
+    private var controllerFuture: ListenableFuture<MediaController>? = null
+    private val mediaController = mutableStateOf<MediaController?>(null)
+
+    override fun onStart() {
+        super.onStart()
+        val token = SessionToken(this, ComponentName(this, MusicPlaybackService::class.java))
+        controllerFuture = MediaController.Builder(this, token).buildAsync().also { future ->
+            future.addListener({
+                runCatching { future.get() }.onSuccess { mediaController.value = it }
+            }, mainExecutor)
+        }
+    }
+
+    override fun onStop() {
+        mediaController.value = null
+        controllerFuture?.let { future ->
+            MediaController.releaseFuture(future)
+        }
+        controllerFuture = null
+        super.onStop()
+    }
     private val spotifyStatus = mutableStateOf("Spotify não conectado")
     private val spotifyName = mutableStateOf("")
     private val clientId = mutableStateOf("")
@@ -83,6 +110,7 @@ class MainActivity : ComponentActivity() {
                 spotifyStatus = spotifyStatus.value,
                 spotifyName = spotifyName.value,
                 clientId = clientId.value,
+                mediaController = mediaController.value,
                 onSaveClientId = {
                     clientId.value = it.trim()
                     prefs.edit().putString("spotify_client_id", clientId.value).apply()
@@ -210,6 +238,7 @@ fun MusicReplayApp(
     spotifyStatus: String,
     spotifyName: String,
     clientId: String,
+    mediaController: MediaController?,
     onSaveClientId: (String) -> Unit,
     onConnectSpotify: () -> Unit
 ) {
@@ -260,7 +289,7 @@ fun MusicReplayApp(
                         showClientDialog = true
                     }
                 )
-                1 -> LibraryScreen(tracks = localTracks, onTracksChange = { localTracks = it })
+                1 -> LibraryScreen(tracks = localTracks, onTracksChange = { localTracks = it }, controller = mediaController)
                 2 -> StatsScreen()
                 else -> RecapScreen()
             }
@@ -370,11 +399,27 @@ fun Metric(value: String, label: String) {
 @Composable
 fun LibraryScreen(
     tracks: List<Pair<Uri, String>>,
-    onTracksChange: (List<Pair<Uri, String>>) -> Unit
+    onTracksChange: (List<Pair<Uri, String>>) -> Unit,
+    controller: MediaController?
 ) {
     val context = LocalContext.current
-    var playingUri by remember { mutableStateOf<Uri?>(null) }
-    var player by remember { mutableStateOf<MediaPlayer?>(null) }
+    var isPlaying by remember(controller) { mutableStateOf(controller?.isPlaying ?: false) }
+    var currentUri by remember(controller) { mutableStateOf(controller?.currentMediaItem?.localConfiguration?.uri) }
+    DisposableEffect(controller) {
+        val listener = object : Player.Listener {
+            override fun onIsPlayingChanged(playing: Boolean) { isPlaying = playing }
+            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) {
+                currentUri = mediaItem?.localConfiguration?.uri
+                isPlaying = controller?.isPlaying == true
+            }
+            override fun onPlaybackStateChanged(playbackState: Int) {
+                isPlaying = controller?.isPlaying == true
+                currentUri = controller?.currentMediaItem?.localConfiguration?.uri
+            }
+        }
+        controller?.addListener(listener)
+        onDispose { controller?.removeListener(listener) }
+    }
     val picker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenMultipleDocuments()
     ) { uris ->
@@ -392,9 +437,6 @@ fun LibraryScreen(
             }.getOrNull() ?: "Arquivo de áudio"
             uri to name
         }).distinctBy { it.first })
-    }
-    DisposableEffect(Unit) {
-        onDispose { player?.release() }
     }
     Column {
         ScreenHeader("Coleção", "Biblioteca", "Seus arquivos de áudio locais.")
@@ -416,32 +458,37 @@ fun LibraryScreen(
             LazyColumn {
                 items(tracks.size) { index ->
                     val track = tracks[index]
+                    val isCurrent = currentUri == track.first
                     Panel {
                         Text(track.second, color = Color.White, fontWeight = FontWeight.SemiBold)
                         Spacer(Modifier.height(6.dp))
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            Button(onClick = {
-                                if (playingUri == track.first && player?.isPlaying == true) {
-                                    player?.pause()
-                                } else {
-                                    player?.release()
-                                    player = MediaPlayer().apply {
-                                        setDataSource(context, track.first)
-                                        setOnCompletionListener { playingUri = null }
-                                        prepare()
-                                        start()
+                            Button(
+                                enabled = controller != null,
+                                onClick = {
+                                    val player = controller ?: return@Button
+                                    if (isCurrent) {
+                                        if (player.isPlaying) player.pause() else player.play()
+                                    } else {
+                                        val item = MediaItem.Builder()
+                                            .setUri(track.first)
+                                            .setMediaMetadata(MediaMetadata.Builder().setTitle(track.second).build())
+                                            .build()
+                                        player.setMediaItem(item)
+                                        player.prepare()
+                                        player.play()
+                                        currentUri = track.first
                                     }
-                                    playingUri = track.first
                                 }
-                            }) {
-                                Text(if (playingUri == track.first && player?.isPlaying == true) "Pausar" else "Reproduzir")
+                            ) {
+                                Text(when {
+                                    isCurrent && isPlaying -> "Pausar"
+                                    isCurrent -> "Retomar"
+                                    else -> "Reproduzir"
+                                })
                             }
                             TextButton(onClick = {
-                                if (playingUri == track.first) {
-                                    player?.release()
-                                    player = null
-                                    playingUri = null
-                                }
+                                if (isCurrent) controller?.stop()
                                 onTracksChange(tracks.filterNot { it.first == track.first })
                             }) { Text("Remover") }
                         }
