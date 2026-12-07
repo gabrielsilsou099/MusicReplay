@@ -568,7 +568,7 @@ fun MiniPlayer(controller: MediaController?) {
         controller?.addListener(listener)
         onDispose { controller?.removeListener(listener) }
     }
-    val item = controller?.currentMediaItem
+    val item = remember(revision) { controller?.currentMediaItem }
     if (item != null) {
         Row(
             Modifier.fillMaxWidth().background(Color(0xFF292432)).padding(horizontal = 12.dp, vertical = 7.dp),
