@@ -4,6 +4,16 @@ package com.musicreplay.app
 import android.os.Bundle
 import android.media.MediaPlayer
 import android.net.Uri
+import android.content.Intent
+import android.content.Context
+import android.net.Uri as AndroidUri
+import android.util.Base64
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
+import java.security.MessageDigest
+import java.security.SecureRandom
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -22,21 +32,157 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.input.KeyboardOptions
 
 private val Background = Color(0xFF101014)
 private val Surface = Color(0xFF1C1C24)
 private val Accent = Color(0xFFB69CFF)
 private val Muted = Color(0xFFAAA8B5)
 
+private const val SPOTIFY_REDIRECT = "musicreplay://callback"
+private const val SPOTIFY_AUTH = "https://accounts.spotify.com/authorize"
+private const val SPOTIFY_TOKEN = "https://accounts.spotify.com/api/token"
+
 class MainActivity : ComponentActivity() {
+    private val spotifyStatus = mutableStateOf("Spotify não conectado")
+    private val spotifyName = mutableStateOf("")
+    private val clientId = mutableStateOf("")
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        setContent { MusicReplayApp() }
+        val prefs = getSharedPreferences("music_replay", MODE_PRIVATE)
+        clientId.value = prefs.getString("spotify_client_id", "") ?: ""
+        spotifyName.value = prefs.getString("spotify_name", "") ?: ""
+        if (spotifyName.value.isNotBlank()) spotifyStatus.value = "Conectado"
+        handleSpotifyRedirect(intent)
+        setContent {
+            MusicReplayApp(
+                spotifyStatus = spotifyStatus.value,
+                spotifyName = spotifyName.value,
+                clientId = clientId.value,
+                onSaveClientId = {
+                    clientId.value = it.trim()
+                    prefs.edit().putString("spotify_client_id", clientId.value).apply()
+                },
+                onConnectSpotify = { connectSpotify() }
+            )
+        }
     }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleSpotifyRedirect(intent)
+    }
+
+    private fun connectSpotify() {
+        if (clientId.value.isBlank()) {
+            spotifyStatus.value = "Adicione o Client ID do Spotify primeiro"
+            return
+        }
+        val verifierBytes = ByteArray(32).also { SecureRandom().nextBytes(it) }
+        val verifier = Base64.encodeToString(verifierBytes, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
+        val challenge = Base64.encodeToString(
+            MessageDigest.getInstance("SHA-256").digest(verifier.toByteArray(Charsets.US_ASCII)),
+            Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING
+        )
+        val stateBytes = ByteArray(24).also { SecureRandom().nextBytes(it) }
+        val state = Base64.encodeToString(stateBytes, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
+        getSharedPreferences("music_replay", MODE_PRIVATE).edit()
+            .putString("spotify_verifier", verifier)
+            .putString("spotify_state", state)
+            .apply()
+        val url = AndroidUri.parse(SPOTIFY_AUTH).buildUpon()
+            .appendQueryParameter("client_id", clientId.value)
+            .appendQueryParameter("response_type", "code")
+            .appendQueryParameter("redirect_uri", SPOTIFY_REDIRECT)
+            .appendQueryParameter("scope", "user-read-private user-read-email playlist-read-private playlist-read-collaborative")
+            .appendQueryParameter("state", state)
+            .appendQueryParameter("code_challenge_method", "S256")
+            .appendQueryParameter("code_challenge", challenge)
+            .build()
+        spotifyStatus.value = "Aguardando autorização no Spotify..."
+        startActivity(Intent(Intent.ACTION_VIEW, url))
+    }
+
+    private fun handleSpotifyRedirect(intent: Intent?) {
+        val uri = intent?.data ?: return
+        if (uri.scheme != "musicreplay" || uri.host != "callback") return
+        val prefs = getSharedPreferences("music_replay", MODE_PRIVATE)
+        val returnedState = uri.getQueryParameter("state")
+        val expectedState = prefs.getString("spotify_state", null)
+        val code = uri.getQueryParameter("code")
+        if (returnedState == null || returnedState != expectedState || code == null) {
+            spotifyStatus.value = "Autorização cancelada ou inválida"
+            return
+        }
+        val verifier = prefs.getString("spotify_verifier", null) ?: return
+        spotifyStatus.value = "Finalizando conexão..."
+        Thread {
+            try {
+                val body = "grant_type=authorization_code" +
+                    "&client_id=" + enc(clientId.value) +
+                    "&code=" + enc(code) +
+                    "&redirect_uri=" + enc(SPOTIFY_REDIRECT) +
+                    "&code_verifier=" + enc(verifier)
+                val connection = (URL(SPOTIFY_TOKEN).openConnection() as HttpURLConnection).apply {
+                    requestMethod = "POST"
+                    doOutput = true
+                    setRequestProperty("Content-Type", "application/x-www-form-urlencoded")
+                    connectTimeout = 15000
+                    readTimeout = 15000
+                }
+                connection.outputStream.use { it.write(body.toByteArray(Charsets.UTF_8)) }
+                val responseCode = connection.responseCode
+                val responseText = (if (responseCode in 200..299) connection.inputStream else connection.errorStream)
+                    .bufferedReader().use { it.readText() }
+                if (responseCode !in 200..299) throw IllegalStateException("Token recusado ($responseCode)")
+                val token = JSONObject(responseText)
+                val accessToken = token.getString("access_token")
+                val refreshToken = token.optString("refresh_token", "")
+                val expiresAt = System.currentTimeMillis() + token.optLong("expires_in", 3600) * 1000
+                val profileConnection = (URL("https://api.spotify.com/v1/me").openConnection() as HttpURLConnection).apply {
+                    setRequestProperty("Authorization", "Bearer $accessToken")
+                    connectTimeout = 15000
+                    readTimeout = 15000
+                }
+                val profileCode = profileConnection.responseCode
+                val profileText = (if (profileCode in 200..299) profileConnection.inputStream else profileConnection.errorStream)
+                    .bufferedReader().use { it.readText() }
+                if (profileCode !in 200..299) throw IllegalStateException("Não foi possível ler o perfil ($profileCode)")
+                val profile = JSONObject(profileText)
+                val displayName = profile.optString("display_name").ifBlank { profile.optString("id", "Usuário Spotify") }
+                prefs.edit()
+                    .putString("spotify_access_token", accessToken)
+                    .putString("spotify_refresh_token", refreshToken)
+                    .putLong("spotify_expires_at", expiresAt)
+                    .putString("spotify_name", displayName)
+                    .remove("spotify_verifier")
+                    .remove("spotify_state")
+                    .apply()
+                runOnUiThread {
+                    spotifyName.value = displayName
+                    spotifyStatus.value = "Conectado"
+                }
+            } catch (e: Exception) {
+                runOnUiThread { spotifyStatus.value = "Falha na conexão: " + (e.message ?: "tente novamente") }
+            }
+        }.start()
+    }
+
+    private fun enc(value: String): String = URLEncoder.encode(value, "UTF-8")
 }
 
 @Composable
-fun MusicReplayApp() {
+fun MusicReplayApp(
+    spotifyStatus: String,
+    spotifyName: String,
+    clientId: String,
+    onSaveClientId: (String) -> Unit,
+    onConnectSpotify: () -> Unit
+) {
+    var showClientDialog by remember { mutableStateOf(false) }
+    var editedClientId by remember { mutableStateOf(clientId) }
     var selected by remember { mutableStateOf(0) }
     val titles = listOf("Início", "Biblioteca", "Estatísticas", "Retrospectiva")
     Scaffold(
@@ -65,12 +211,53 @@ fun MusicReplayApp() {
     ) { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
             when (selected) {
-                0 -> HomeScreen()
+                0 -> HomeScreen(
+                    spotifyStatus = spotifyStatus,
+                    spotifyName = spotifyName,
+                    onConnect = {
+                        if (clientId.isBlank()) {
+                            editedClientId = clientId
+                            showClientDialog = true
+                        } else onConnectSpotify()
+                    },
+                    onConfigure = {
+                        editedClientId = clientId
+                        showClientDialog = true
+                    }
+                )
                 1 -> LibraryScreen()
                 2 -> StatsScreen()
                 else -> RecapScreen()
             }
         }
+    }
+    if (showClientDialog) {
+        AlertDialog(
+            onDismissRequest = { showClientDialog = false },
+            title = { Text("Configurar Spotify") },
+            text = {
+                Column {
+                    Text("Cole aqui o Client ID público do aplicativo criado no Spotify for Developers. Não cole o Client Secret.", color = Muted)
+                    Spacer(Modifier.height(10.dp))
+                    OutlinedTextField(
+                        value = editedClientId,
+                        onValueChange = { editedClientId = it },
+                        label = { Text("Spotify Client ID") },
+                        singleLine = true
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    onSaveClientId(editedClientId)
+                    showClientDialog = false
+                    onConnectSpotify()
+                }) { Text("Salvar e conectar") }
+            },
+            dismissButton = {
+                TextButton(onClick = { showClientDialog = false }) { Text("Cancelar") }
+            }
+        )
     }
 }
 
@@ -95,7 +282,12 @@ fun Panel(content: @Composable ColumnScope.() -> Unit) {
 }
 
 @Composable
-fun HomeScreen() {
+fun HomeScreen(
+    spotifyStatus: String,
+    spotifyName: String,
+    onConnect: () -> Unit,
+    onConfigure: () -> Unit
+) {
     LazyColumn {
         item {
             ScreenHeader("Sua música em um só lugar", "Music Replay", "Sua biblioteca, do seu jeito.")
@@ -104,12 +296,13 @@ fun HomeScreen() {
                 Spacer(Modifier.height(6.dp))
                 Text("Conecte sua conta Spotify para importar playlists e começar a reunir suas estatísticas.", color = Muted)
                 Spacer(Modifier.height(14.dp))
-                Button(onClick = { }, colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Color.Black)) {
+                Button(onClick = onConnect, colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Color.Black)) {
                     Icon(Icons.Default.Link, contentDescription = null)
                     Spacer(Modifier.width(8.dp))
-                    Text("Conectar Spotify")
+                    Text(if (spotifyStatus == "Conectado") "Spotify conectado" else "Conectar Spotify")
                 }
-                Text("A integração será ativada na próxima etapa, após configurar as credenciais de desenvolvedor.", color = Muted, fontSize = 11.sp)
+                Text(spotifyStatus + if (spotifyName.isNotBlank()) " • $spotifyName" else "", color = if (spotifyStatus == "Conectado") Accent else Muted, fontSize = 12.sp)
+                TextButton(onClick = onConfigure) { Text("Configurar Client ID", color = Muted) }
             }
             Panel {
                 Text("Seu resumo", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
