@@ -248,14 +248,14 @@ fun MusicReplayApp(
     var showClientDialog by remember { mutableStateOf(false) }
     var editedClientId by remember { mutableStateOf(clientId) }
     var selected by remember { mutableStateOf(0) }
-    val titles = listOf("Início", "Recomendadas", "Biblioteca", "Estatísticas", "Retrospectiva")
+    val titles = listOf("Início", "Recomendadas", "Minha música", "Biblioteca", "Estatísticas", "Retrospectiva")
     Scaffold(
         containerColor = Background,
         bottomBar = {
             Column {
                 MiniPlayer(controller = mediaController)
                 NavigationBar(containerColor = Surface, contentColor = Muted) {
-                val icons = listOf(Icons.Default.Home, Icons.Default.Recommend, Icons.Default.LibraryMusic,
+                val icons = listOf(Icons.Default.Home, Icons.Default.Recommend, Icons.Default.GraphicEq, Icons.Default.LibraryMusic,
                     Icons.Default.BarChart, Icons.Default.CalendarMonth)
                 titles.forEachIndexed { index, title ->
                     NavigationBarItem(
@@ -295,8 +295,9 @@ fun MusicReplayApp(
                     }
                 )
                 1 -> RecommendationsScreen(tracks = localTracks)
-                2 -> LibraryScreen(tracks = localTracks, onTracksChange = { localTracks = it }, controller = mediaController)
-                3 -> StatsScreen()
+                2 -> AdvancedMusicScreen(tracks = localTracks, controller = mediaController)
+                3 -> LibraryScreen(tracks = localTracks, onTracksChange = { localTracks = it }, controller = mediaController)
+                4 -> StatsScreen()
                 else -> RecapScreen()
             }
         }
