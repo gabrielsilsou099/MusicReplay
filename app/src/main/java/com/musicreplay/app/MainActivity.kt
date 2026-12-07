@@ -252,7 +252,9 @@ fun MusicReplayApp(
     Scaffold(
         containerColor = Background,
         bottomBar = {
-            NavigationBar(containerColor = Surface, contentColor = Muted) {
+            Column {
+                MiniPlayer(controller = mediaController)
+                NavigationBar(containerColor = Surface, contentColor = Muted) {
                 val icons = listOf(Icons.Default.Home, Icons.Default.Recommend, Icons.Default.LibraryMusic,
                     Icons.Default.BarChart, Icons.Default.CalendarMonth)
                 titles.forEachIndexed { index, title ->
@@ -270,12 +272,15 @@ fun MusicReplayApp(
                         )
                     )
                 }
+                }
             }
         }
     ) { padding ->
         Column(Modifier.fillMaxSize().padding(padding)) {
             when (selected) {
                 0 -> HomeScreen(
+                    tracks = localTracks,
+                    controller = mediaController,
                     spotifyStatus = spotifyStatus,
                     spotifyName = spotifyName,
                     onConnect = {
@@ -348,18 +353,72 @@ fun Panel(content: @Composable ColumnScope.() -> Unit) {
 
 @Composable
 fun HomeScreen(
+    tracks: List<Pair<Uri, String>>,
+    controller: MediaController?,
     spotifyStatus: String,
     spotifyName: String,
     onConnect: () -> Unit,
     onConfigure: () -> Unit
 ) {
+    val context = LocalContext.current
+    val history = loadMusicHistory(context)
+    val recent = history.asReversed().distinctBy { it.title }.take(5)
+    val top = history.groupingBy { it.title }.eachCount().maxByOrNull { it.value }
     LazyColumn {
         item {
-            ScreenHeader("Sua música em um só lugar", "Music Replay", "Sua biblioteca, do seu jeito.")
+            ScreenHeader("Sua música em um só lugar", "Music Replay", "Tudo o que você ouve, reunido em um só lugar.")
+            Panel {
+                Text("Sua biblioteca", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(12.dp))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Metric(tracks.size.toString(), "músicas")
+                    Metric(history.size.toString(), "reproduções")
+                    Metric(history.map { it.title }.distinct().size.toString(), "faixas ouvidas")
+                }
+            }
+            Panel {
+                Text("Continue ouvindo", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(8.dp))
+                val current = controller?.currentMediaItem
+                if (current != null) {
+                    Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        TrackArtwork(current.localConfiguration?.uri, size = 58.dp)
+                        Column(Modifier.weight(1f)) {
+                            Text(current.mediaMetadata.title?.toString() ?: "Tocando agora", color = Color.White, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                            Text("Sua reprodução atual", color = Muted, fontSize = 12.sp)
+                        }
+                        IconButton(onClick = { if (controller.isPlaying) controller.pause() else controller.play() }) {
+                            Icon(if (controller.isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow, contentDescription = "Reproduzir ou pausar", tint = Accent)
+                        }
+                    }
+                } else {
+                    Text("Escolha uma música na Biblioteca para começar a ouvir.", color = Muted)
+                }
+            }
+            Panel {
+                Text("Seus favoritos até agora", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(8.dp))
+                Text(top?.key ?: "Ainda sem uma faixa favorita", color = Accent, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+                Text(if (top != null) "Sua faixa mais reproduzida • ${top.value} reproduções" else "Suas estatísticas aparecem conforme você ouve músicas.", color = Muted, fontSize = 12.sp)
+            }
+            Panel {
+                Text("Ouvidas recentemente", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(6.dp))
+                if (recent.isEmpty()) Text("As músicas que você tocar aparecerão aqui.", color = Muted)
+                recent.forEachIndexed { index, item ->
+                    Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                        Text("${index + 1}", color = Accent, modifier = Modifier.width(24.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(item.title, color = Color.White, maxLines = 1)
+                            Text(java.text.SimpleDateFormat("dd/MM • HH:mm", java.util.Locale.getDefault()).format(java.util.Date(item.time)), color = Muted, fontSize = 11.sp)
+                        }
+                    }
+                }
+            }
             Panel {
                 Text("Conecte sua música", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(6.dp))
-                Text("Conecte sua conta Spotify para importar playlists e começar a reunir suas estatísticas.", color = Muted)
+                Text("Vincule sua conta Spotify quando o acesso à API estiver disponível para seu aplicativo.", color = Muted)
                 Spacer(Modifier.height(14.dp))
                 Button(onClick = onConnect, colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Color.Black)) {
                     Icon(Icons.Default.Link, contentDescription = null)
@@ -368,22 +427,6 @@ fun HomeScreen(
                 }
                 Text(spotifyStatus + if (spotifyName.isNotBlank()) " • $spotifyName" else "", color = if (spotifyStatus == "Conectado") Accent else Muted, fontSize = 12.sp)
                 TextButton(onClick = onConfigure) { Text("Configurar Client ID", color = Muted) }
-            }
-            Panel {
-                Text("Seu resumo", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-                Spacer(Modifier.height(12.dp))
-                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Metric("0", "reproduções")
-                    Metric("0", "artistas")
-                    Metric("0h", "ouvindo")
-                }
-                Spacer(Modifier.height(8.dp))
-                Text("Os números aparecerão quando você importar seu histórico.", color = Muted, fontSize = 11.sp)
-            }
-            Panel {
-                Text("Continue de onde parou", color = Color.White, fontWeight = FontWeight.Bold)
-                Spacer(Modifier.height(6.dp))
-                Text("Suas músicas recentes aparecerão aqui.", color = Muted)
             }
         }
     }
@@ -400,23 +443,61 @@ fun Metric(value: String, label: String) {
 @Composable
 fun StatsScreen() {
     val context = LocalContext.current
-    val history = remember { loadMusicHistory(context) }
-    val counts = history.groupingBy { it.title }.eachCount().entries.sortedByDescending { it.value }
-    Column {
-        ScreenHeader("Visão geral", "Estatísticas", "Dados das músicas reproduzidas neste aparelho.")
-        Panel {
-            Text("Seu histórico", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-            Spacer(Modifier.height(10.dp))
-            Metric(history.size.toString(), "reproduções registradas")
-            Spacer(Modifier.height(8.dp))
-            Metric(counts.size.toString(), "músicas diferentes")
-            Spacer(Modifier.height(8.dp))
-            Metric(counts.firstOrNull()?.key ?: "—", "música mais reproduzida")
-        }
-        Panel {
-            Text("Mais ouvidas", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-            counts.take(5).forEachIndexed { index, item -> Text("${index + 1}. ${item.key} • ${item.value} vez(es)", color = Muted, modifier = Modifier.padding(vertical = 4.dp)) }
-            if (history.isEmpty()) Text("Reproduza músicas da biblioteca para começar a montar suas estatísticas.", color = Muted)
+    val history = loadMusicHistory(context)
+    var period by remember { mutableStateOf("30 dias") }
+    val now = java.time.LocalDate.now()
+    val filtered = when (period) {
+        "7 dias" -> history.filter { java.time.Instant.ofEpochMilli(it.time).atZone(java.time.ZoneId.systemDefault()).toLocalDate().isAfter(now.minusDays(7)) }
+        "30 dias" -> history.filter { java.time.Instant.ofEpochMilli(it.time).atZone(java.time.ZoneId.systemDefault()).toLocalDate().isAfter(now.minusDays(30)) }
+        else -> history
+    }
+    val counts = filtered.groupingBy { it.title }.eachCount().entries.sortedByDescending { it.value }
+    val daily = (6 downTo 0).map { offset ->
+        val day = now.minusDays(offset.toLong())
+        day to history.count { java.time.Instant.ofEpochMilli(it.time).atZone(java.time.ZoneId.systemDefault()).toLocalDate() == day }
+    }
+    val maxDaily = (daily.maxOfOrNull { it.second } ?: 0).coerceAtLeast(1)
+    LazyColumn {
+        item {
+            ScreenHeader("Conheça seus hábitos", "Estatísticas", "Acompanhe o que você realmente ouviu.")
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                listOf("7 dias", "30 dias", "Tudo").forEach { option ->
+                    FilterChip(selected = period == option, onClick = { period = option }, label = { Text(option) })
+                }
+            }
+            Panel {
+                Text("Seu resumo • $period", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(12.dp))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Metric(filtered.size.toString(), "reproduções")
+                    Metric(filtered.map { it.title }.distinct().size.toString(), "faixas")
+                    Metric(counts.firstOrNull()?.value?.toString() ?: "0", "vezes no topo")
+                }
+            }
+            Panel {
+                Text("Atividade nos últimos 7 dias", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(12.dp))
+                daily.forEach { (day, count) ->
+                    Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                        Text(day.dayOfWeek.getDisplayName(java.time.format.TextStyle.SHORT, java.util.Locale("pt", "BR")).replaceFirstChar { it.uppercase() }, color = Muted, fontSize = 11.sp, modifier = Modifier.width(34.dp))
+                        Box(Modifier.weight(1f).height(12.dp).background(Color(0xFF302943), RoundedCornerShape(8.dp))) {
+                            if (count > 0) Box(Modifier.fillMaxWidth(count.toFloat() / maxDaily).fillMaxHeight().background(Accent, RoundedCornerShape(8.dp)))
+                        }
+                        Text(count.toString(), color = Color.White, fontSize = 11.sp, modifier = Modifier.width(28.dp).padding(start = 8.dp))
+                    }
+                }
+            }
+            Panel {
+                Text("Mais ouvidas", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                if (counts.isEmpty()) Text("Reproduza músicas da biblioteca para começar a montar suas estatísticas.", color = Muted)
+                counts.take(10).forEachIndexed { index, item ->
+                    Row(Modifier.fillMaxWidth().padding(vertical = 7.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                        Text("${index + 1}", color = Accent, modifier = Modifier.width(26.dp))
+                        Text(item.key, color = Color.White, modifier = Modifier.weight(1f), maxLines = 1)
+                        Text("${item.value}x", color = Muted, fontSize = 12.sp)
+                    }
+                }
+            }
         }
     }
 }
@@ -424,27 +505,90 @@ fun StatsScreen() {
 @Composable
 fun RecapScreen() {
     val context = LocalContext.current
-    val history = remember { loadMusicHistory(context) }
+    val history = loadMusicHistory(context)
     val now = java.time.LocalDate.now()
-    val month = now.monthValue
-    val year = now.year
-    val monthly = history.filter { val date = java.time.Instant.ofEpochMilli(it.time).atZone(java.time.ZoneId.systemDefault()); date.monthValue == month && date.year == year }
+    var year by remember { mutableIntStateOf(now.year) }
     val yearly = history.filter { java.time.Instant.ofEpochMilli(it.time).atZone(java.time.ZoneId.systemDefault()).year == year }
-    val favorite = monthly.groupingBy { it.title }.eachCount().maxByOrNull { it.value }
-    Column {
-        ScreenHeader("Sua história musical", "Retrospectiva", "Um resumo construído com suas reproduções.")
-        Panel {
-            Text("Este mês", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-            Metric(monthly.size.toString(), "reproduções")
-            Spacer(Modifier.height(8.dp))
-            Text("Faixa destaque: ${favorite?.key ?: "Ainda sem dados"}", color = Muted)
+    val ranking = yearly.groupingBy { it.title }.eachCount().entries.sortedByDescending { it.value }
+    val busiestMonth = yearly.groupingBy { java.time.Instant.ofEpochMilli(it.time).atZone(java.time.ZoneId.systemDefault()).month }.eachCount().maxByOrNull { it.value }
+    LazyColumn {
+        item {
+            ScreenHeader("Sua história musical", "Retrospectiva", "Os destaques do seu ano em música.")
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                TextButton(onClick = { year-- }) { Text("‹ Ano anterior", color = Accent) }
+                Text(year.toString(), color = Color.White, fontWeight = FontWeight.Bold, fontSize = 18.sp)
+                TextButton(onClick = { if (year < now.year) year++ }) { Text("Próximo ›", color = if (year < now.year) Accent else Muted) }
+            }
+            Panel {
+                Text("Seu ano em números", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(12.dp))
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Metric(yearly.size.toString(), "reproduções")
+                    Metric(yearly.map { it.title }.distinct().size.toString(), "faixas")
+                    Metric(ranking.firstOrNull()?.value?.toString() ?: "0", "plays da #1")
+                }
+            }
+            Panel {
+                Text("Sua faixa número 1", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(8.dp))
+                Text(ranking.firstOrNull()?.key ?: "Ainda sem dados", color = Accent, fontSize = 21.sp, fontWeight = FontWeight.Bold)
+                Text(ranking.firstOrNull()?.let { "${it.value} reproduções no ano" } ?: "Ouça músicas pela Biblioteca para construir sua retrospectiva.", color = Muted, fontSize = 12.sp)
+            }
+            Panel {
+                Text("Seu mês mais musical", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                Spacer(Modifier.height(6.dp))
+                Text(busiestMonth?.key?.getDisplayName(java.time.format.TextStyle.FULL, java.util.Locale("pt", "BR"))?.replaceFirstChar { it.uppercase() } ?: "Sem dados ainda", color = Accent, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+                Text(busiestMonth?.value?.let { "$it reproduções" } ?: "Esse destaque aparece quando houver reproduções registradas.", color = Muted, fontSize = 12.sp)
+            }
+            Panel {
+                Text("Top 5 do ano", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                if (ranking.isEmpty()) Text("Sua retrospectiva começa quando você ouvir músicas pela biblioteca.", color = Muted)
+                ranking.take(5).forEachIndexed { index, item ->
+                    Row(Modifier.fillMaxWidth().padding(vertical = 7.dp), verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                        Text("${index + 1}", color = Accent, modifier = Modifier.width(26.dp))
+                        Text(item.key, color = Color.White, modifier = Modifier.weight(1f), maxLines = 1)
+                        Text("${item.value}x", color = Muted, fontSize = 12.sp)
+                    }
+                }
+            }
         }
-        Panel {
-            Text("Retrospectiva de $year", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
-            Metric(yearly.size.toString(), "reproduções no ano")
-            Text("Músicas diferentes: ${yearly.map { it.title }.distinct().size}", color = Muted)
-            Spacer(Modifier.height(8.dp))
-            Text(if (yearly.isEmpty()) "Sua retrospectiva começa quando você ouvir músicas pela biblioteca." else "Seu resumo anual será atualizado conforme você ouvir música.", color = Accent)
+    }
+}
+
+
+@Composable
+fun MiniPlayer(controller: MediaController?) {
+    var revision by remember { mutableIntStateOf(0) }
+    DisposableEffect(controller) {
+        val listener = object : Player.Listener {
+            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) { revision++ }
+            override fun onIsPlayingChanged(isPlaying: Boolean) { revision++ }
+            override fun onPlaybackStateChanged(playbackState: Int) { revision++ }
+        }
+        controller?.addListener(listener)
+        onDispose { controller?.removeListener(listener) }
+    }
+    val item = controller?.currentMediaItem
+    if (item != null) {
+        Row(
+            Modifier.fillMaxWidth().background(Color(0xFF292432)).padding(horizontal = 12.dp, vertical = 7.dp),
+            verticalAlignment = androidx.compose.ui.Alignment.CenterVertically
+        ) {
+            TrackArtwork(item.localConfiguration?.uri, size = 42.dp)
+            Spacer(Modifier.width(10.dp))
+            Column(Modifier.weight(1f)) {
+                Text(item.mediaMetadata.title?.toString() ?: "Tocando agora", color = Color.White, fontWeight = FontWeight.SemiBold, maxLines = 1)
+                Text("Music Replay", color = Muted, fontSize = 10.sp)
+            }
+            IconButton(onClick = { controller?.seekToPreviousMediaItem(); if (controller?.playWhenReady == true) controller.play() }) {
+                Icon(Icons.Default.SkipPrevious, contentDescription = "Anterior", tint = Color.White)
+            }
+            IconButton(onClick = { if (controller?.isPlaying == true) controller.pause() else controller?.play() }) {
+                Icon(if (controller?.isPlaying == true) Icons.Default.Pause else Icons.Default.PlayArrow, contentDescription = "Pausar ou reproduzir", tint = Accent)
+            }
+            IconButton(onClick = { controller?.seekToNextMediaItem() }) {
+                Icon(Icons.Default.SkipNext, contentDescription = "Próxima", tint = Color.White)
+            }
         }
     }
 }
