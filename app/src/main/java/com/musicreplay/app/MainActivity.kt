@@ -2,8 +2,12 @@
 package com.musicreplay.app
 
 import android.os.Bundle
+import android.media.MediaPlayer
+import android.net.Uri
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -12,6 +16,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
@@ -136,19 +141,83 @@ fun Metric(value: String, label: String) {
 
 @Composable
 fun LibraryScreen() {
-    Column {
-        ScreenHeader("Coleção", "Biblioteca", "Playlists do Spotify e arquivos de áudio locais.")
-        Panel {
-            Icon(Icons.Default.QueueMusic, tint = Accent, contentDescription = null)
-            Spacer(Modifier.height(8.dp))
-            Text("Suas playlists", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 18.sp)
-            Text("Depois de conectar o Spotify, suas playlists serão listadas aqui.", color = Muted)
+    val context = LocalContext.current
+    var tracks by remember { mutableStateOf(listOf<Pair<Uri, String>>()) }
+    var playingUri by remember { mutableStateOf<Uri?>(null) }
+    var player by remember { mutableStateOf<MediaPlayer?>(null) }
+    val picker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenMultipleDocuments()
+    ) { uris ->
+        uris.forEach { uri ->
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(
+                    uri, android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            }
         }
+        tracks = (tracks + uris.map { uri ->
+            val name = runCatching {
+                context.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)
+                    ?.use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
+            }.getOrNull() ?: "Arquivo de áudio"
+            uri to name
+        }).distinctBy { it.first }
+    }
+    DisposableEffect(Unit) {
+        onDispose { player?.release() }
+    }
+    Column {
+        ScreenHeader("Coleção", "Biblioteca", "Seus arquivos de áudio locais.")
         Panel {
-            Icon(Icons.Default.FolderOpen, tint = Accent, contentDescription = null)
-            Spacer(Modifier.height(8.dp))
             Text("Arquivos do celular", color = Color.White, fontWeight = FontWeight.Bold, fontSize = 18.sp)
-            Text("A seleção e reprodução de arquivos locais será implementada na próxima etapa.", color = Muted)
+            Spacer(Modifier.height(8.dp))
+            Text("Selecione músicas armazenadas no aparelho para ouvi-las aqui.", color = Muted)
+            Spacer(Modifier.height(12.dp))
+            Button(onClick = { picker.launch(arrayOf("audio/*")) },
+                colors = ButtonDefaults.buttonColors(containerColor = Accent, contentColor = Color.Black)) {
+                Icon(Icons.Default.FolderOpen, contentDescription = null)
+                Spacer(Modifier.width(8.dp))
+                Text("Adicionar músicas")
+            }
+        }
+        if (tracks.isEmpty()) {
+            Panel { Text("Nenhum arquivo selecionado ainda.", color = Muted) }
+        } else {
+            LazyColumn {
+                items(tracks.size) { index ->
+                    val track = tracks[index]
+                    Panel {
+                        Text(track.second, color = Color.White, fontWeight = FontWeight.SemiBold)
+                        Spacer(Modifier.height(6.dp))
+                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Button(onClick = {
+                                if (playingUri == track.first && player?.isPlaying == true) {
+                                    player?.pause()
+                                } else {
+                                    player?.release()
+                                    player = MediaPlayer().apply {
+                                        setDataSource(context, track.first)
+                                        setOnCompletionListener { playingUri = null }
+                                        prepare()
+                                        start()
+                                    }
+                                    playingUri = track.first
+                                }
+                            }) {
+                                Text(if (playingUri == track.first && player?.isPlaying == true) "Pausar" else "Reproduzir")
+                            }
+                            TextButton(onClick = {
+                                if (playingUri == track.first) {
+                                    player?.release()
+                                    player = null
+                                    playingUri = null
+                                }
+                                tracks = tracks.filterNot { it.first == track.first }
+                            }) { Text("Remover") }
+                        }
+                    }
+                }
+            }
         }
     }
 }
