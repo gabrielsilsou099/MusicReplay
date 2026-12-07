@@ -40,10 +40,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 
-private val Background = Color(0xFF101014)
-private val Surface = Color(0xFF1C1C24)
-private val Accent = Color(0xFFB69CFF)
-private val Muted = Color(0xFFAAA8B5)
+val Background = Color(0xFF101014)
+val Surface = Color(0xFF1C1C24)
+val Accent = Color(0xFFB69CFF)
+val Muted = Color(0xFFAAA8B5)
 
 private const val SPOTIFY_REDIRECT = "musicreplay://callback"
 private const val SPOTIFY_AUTH = "https://accounts.spotify.com/authorize"
