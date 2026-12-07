@@ -9,6 +9,7 @@ import android.content.Context
 import android.net.Uri as AndroidUri
 import android.util.Base64
 import org.json.JSONObject
+import org.json.JSONArray
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
@@ -41,6 +42,29 @@ private val Muted = Color(0xFFAAA8B5)
 private const val SPOTIFY_REDIRECT = "musicreplay://callback"
 private const val SPOTIFY_AUTH = "https://accounts.spotify.com/authorize"
 private const val SPOTIFY_TOKEN = "https://accounts.spotify.com/api/token"
+
+private fun loadSavedTracks(context: Context): List<Pair<Uri, String>> {
+    val raw = context.getSharedPreferences("music_replay", Context.MODE_PRIVATE)
+        .getString("local_tracks", null) ?: return emptyList()
+    return runCatching {
+        val array = JSONArray(raw)
+        (0 until array.length()).mapNotNull { index ->
+            val item = array.getJSONObject(index)
+            val uri = item.optString("uri")
+            val name = item.optString("name", "Arquivo de áudio")
+            if (uri.isBlank()) null else Uri.parse(uri) to name
+        }
+    }.getOrDefault(emptyList())
+}
+
+private fun saveTracks(context: Context, tracks: List<Pair<Uri, String>>) {
+    val array = JSONArray()
+    tracks.forEach { (uri, name) ->
+        array.put(JSONObject().put("uri", uri.toString()).put("name", name))
+    }
+    context.getSharedPreferences("music_replay", Context.MODE_PRIVATE)
+        .edit().putString("local_tracks", array.toString()).apply()
+}
 
 class MainActivity : ComponentActivity() {
     private val spotifyStatus = mutableStateOf("Spotify não conectado")
@@ -180,6 +204,9 @@ fun MusicReplayApp(
     onSaveClientId: (String) -> Unit,
     onConnectSpotify: () -> Unit
 ) {
+    val context = LocalContext.current
+    var localTracks by remember { mutableStateOf(loadSavedTracks(context)) }
+    LaunchedEffect(localTracks) { saveTracks(context, localTracks) }
     var showClientDialog by remember { mutableStateOf(false) }
     var editedClientId by remember { mutableStateOf(clientId) }
     var selected by remember { mutableStateOf(0) }
@@ -224,7 +251,7 @@ fun MusicReplayApp(
                         showClientDialog = true
                     }
                 )
-                1 -> LibraryScreen()
+                1 -> LibraryScreen(tracks = localTracks, onTracksChange = { localTracks = it })
                 2 -> StatsScreen()
                 else -> RecapScreen()
             }
@@ -332,9 +359,11 @@ fun Metric(value: String, label: String) {
 }
 
 @Composable
-fun LibraryScreen() {
+fun LibraryScreen(
+    tracks: List<Pair<Uri, String>>,
+    onTracksChange: (List<Pair<Uri, String>>) -> Unit
+) {
     val context = LocalContext.current
-    var tracks by remember { mutableStateOf(listOf<Pair<Uri, String>>()) }
     var playingUri by remember { mutableStateOf<Uri?>(null) }
     var player by remember { mutableStateOf<MediaPlayer?>(null) }
     val picker = rememberLauncherForActivityResult(
@@ -347,13 +376,13 @@ fun LibraryScreen() {
                 )
             }
         }
-        tracks = (tracks + uris.map { uri ->
+        onTracksChange((tracks + uris.map { uri ->
             val name = runCatching {
                 context.contentResolver.query(uri, arrayOf(android.provider.OpenableColumns.DISPLAY_NAME), null, null, null)
                     ?.use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
             }.getOrNull() ?: "Arquivo de áudio"
             uri to name
-        }).distinctBy { it.first }
+        }).distinctBy { it.first })
     }
     DisposableEffect(Unit) {
         onDispose { player?.release() }
@@ -404,7 +433,7 @@ fun LibraryScreen() {
                                     player = null
                                     playingUri = null
                                 }
-                                tracks = tracks.filterNot { it.first == track.first }
+                                onTracksChange(tracks.filterNot { it.first == track.first })
                             }) { Text("Remover") }
                         }
                     }
