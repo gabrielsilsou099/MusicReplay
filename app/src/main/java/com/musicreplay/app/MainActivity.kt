@@ -248,14 +248,15 @@ fun MusicReplayApp(
     var showClientDialog by remember { mutableStateOf(false) }
     var editedClientId by remember { mutableStateOf(clientId) }
     var selected by remember { mutableStateOf(0) }
-    val titles = listOf("Início", "Recomendadas", "Minha música", "Biblioteca", "Estatísticas", "Retrospectiva")
+    var showPlayer by remember { mutableStateOf(false) }
+    val titles = listOf("Início", "Recomendadas", "Biblioteca", "Estatísticas", "Retrospectiva")
     Scaffold(
         containerColor = Background,
         bottomBar = {
             Column {
-                MiniPlayer(controller = mediaController)
+                MiniPlayer(controller = mediaController, onOpen = { showPlayer = true })
                 NavigationBar(containerColor = Surface, contentColor = Muted) {
-                val icons = listOf(Icons.Default.Home, Icons.Default.Recommend, Icons.Default.GraphicEq, Icons.Default.LibraryMusic,
+                val icons = listOf(Icons.Default.Home, Icons.Default.Recommend, Icons.Default.LibraryMusic,
                     Icons.Default.BarChart, Icons.Default.CalendarMonth)
                 titles.forEachIndexed { index, title ->
                     NavigationBarItem(
@@ -295,12 +296,14 @@ fun MusicReplayApp(
                     }
                 )
                 1 -> RecommendationsScreen(tracks = localTracks)
-                2 -> AdvancedMusicScreen(tracks = localTracks, controller = mediaController)
-                3 -> LibraryScreen(tracks = localTracks, onTracksChange = { localTracks = it }, controller = mediaController)
-                4 -> StatsScreen()
+                2 -> LibraryScreen(tracks = localTracks, onTracksChange = { localTracks = it }, controller = mediaController)
+                3 -> StatsScreen()
                 else -> RecapScreen()
             }
         }
+    }
+    if (showPlayer) {
+        PlayerFullScreen(tracks = localTracks, controller = mediaController, onClose = { showPlayer = false })
     }
     if (showClientDialog) {
         AlertDialog(
@@ -558,7 +561,7 @@ fun RecapScreen() {
 
 
 @Composable
-fun MiniPlayer(controller: MediaController?) {
+fun MiniPlayer(controller: MediaController?, onOpen: () -> Unit) {
     var revision by remember { mutableIntStateOf(0) }
     DisposableEffect(controller) {
         val listener = object : Player.Listener {
@@ -572,7 +575,7 @@ fun MiniPlayer(controller: MediaController?) {
     val item = remember(revision) { controller?.currentMediaItem }
     if (item != null) {
         Row(
-            Modifier.fillMaxWidth().background(Color(0xFF292432)).padding(horizontal = 12.dp, vertical = 7.dp),
+            Modifier.fillMaxWidth().background(Color(0xFF292432)).clickable { onOpen() }.padding(horizontal = 12.dp, vertical = 7.dp),
             verticalAlignment = androidx.compose.ui.Alignment.CenterVertically
         ) {
             TrackArtwork(item.localConfiguration?.uri, size = 42.dp)
@@ -581,7 +584,7 @@ fun MiniPlayer(controller: MediaController?) {
                 Text(item.mediaMetadata.title?.toString() ?: "Tocando agora", color = Color.White, fontWeight = FontWeight.SemiBold, maxLines = 1)
                 Text("Music Replay", color = Muted, fontSize = 10.sp)
             }
-            IconButton(onClick = { controller?.seekToPreviousMediaItem(); if (controller?.playWhenReady == true) controller.play() }) {
+            IconButton(onClick = { if (controller?.hasPreviousMediaItem() == true) controller.seekToPreviousMediaItem() else controller?.seekTo(0) }) {
                 Icon(Icons.Default.SkipPrevious, contentDescription = "Anterior", tint = Color.White)
             }
             IconButton(onClick = { if (controller?.isPlaying == true) controller.pause() else controller?.play() }) {
